@@ -1,4 +1,5 @@
 from tkinter import ttk,messagebox,simpledialog,filedialog
+from PIL import Image,ImageTk
 import tkinter as tk
 import json
 import os
@@ -13,6 +14,7 @@ FILAS      = N    # filas de la cuadrícula (se cambia al configurar N)
 LADO_CANVAS = 720 # píxeles del lado del canvas (cuadrado)
 TAM_BLOQUE = LADO_CANVAS // N   # píxeles por celda (se recalcula al cambiar N)
 Carpeta_mapas = 'mapas'
+RUTA_BASE = os.path.dirname(os.path.abspath(__file__))
 
 aire=0
 arena=1 
@@ -33,12 +35,12 @@ Plantas= (planta_etapa1,planta_etapa2,planta_etapa3)
 Inflamables = (pasto, semilla, planta_etapa1, planta_etapa2, planta_etapa3)  # lo que el fuego puede quemar
 VECINOS = ((-1, 0), (1, 0), (0, -1), (0, 1))   # arriba, abajo, izquierda, derecha
 VELOCIDAD = 100         # milisegundos entre cada paso de la simulación
-DURACION_FUEGO = 15     # pasos que dura una celda de fuego
+DURACION_FUEGO = 25     # pasos que dura una celda de fuego
 PROB_PROPAGAR = 0.25    # probabilidad de que el fuego pase a un vecino inflamable en cada paso
 PROB_PASTO = 0.15       # probabilidad de que la tierra mojada se vuelva pasto en cada paso
 
 # ── constantes de plantas y animales ──
-PASOS_CRECER = 10       # la planta sube una etapa cada 10 pasos (con 1 crece en cada paso)
+PASOS_CRECER = 20       # la planta sube una etapa cada 10 pasos (con 1 crece en cada paso)
 ANIMAL_RETARDO = 2      # el animal camina una vez cada 3 pasos (si no, iría muy rápido)
 ANIMAL_COME = True      # el animal come plantas
 ANIMAL_MUERE_FUEGO = True   # el animal desaparece al tocar el fuego
@@ -67,7 +69,7 @@ COLORES = {
     tierra:   '#8B6914',
     piedra:   '#555577',
     pasto: '#00cc66',
-    animal: '#cc2200',
+    animal: "#a300cc",
     fuego: '#ff6600',
     arena:     '#FFD700',
     agua:       "#0683CC",
@@ -77,8 +79,25 @@ COLORES = {
     semilla: "#9BFD1B"
 }
 
+Sprites = {
+    animal: 'Sprite-animal.png',
+    planta_etapa1: 'Sprite-planta_00.png',
+    planta_etapa2: 'Sprite-planta_01.png',
+    planta_etapa3: 'Sprite-planta_10.png'
+
+}
+
 mapa_activo = [[aire] * COLS for _ in range(FILAS)]
 
+def spawn_desde_mapa(matriz, tipo):
+    
+    for f in range(FILAS):    #Devuelve (cx, cy) del centro del spawn, o None si no hay
+        for c in range(COLS):
+            if matriz[f][c] == tipo:
+                cx = c * TAM_BLOQUE + TAM_BLOQUE // 2
+                cy = f * TAM_BLOQUE + TAM_BLOQUE // 2
+                return cx, cy
+    return None
 
 def mapa():
     ventana3 = tk.Tk()
@@ -100,29 +119,101 @@ def mapa():
 
     celdas = {}
 
+    imagenes_originales = {}    # tipo, imagen PIL cargada una vez
+    imagenes_tk = {}            # (tipo, tamaño de celda) -> PhotoImage (se guarda para que Python no la borre)
+    sprites_en_canvas = {}      # (fila, columna) -> id del sprite dibujado en el canvas
+
+    for tipo_sprite, archivo in Sprites.items():
+        ruta = os.path.join(RUTA_BASE, archivo)
+        try:
+            imagenes_originales[tipo_sprite] = Image.open(ruta).convert('RGBA')
+        except Exception as e:
+            print("Ruta intentada:", ruta)
+            print("¿Existe el archivo?:", os.path.exists(ruta))
+            print("Error real:", repr(e))
+
+    def imagen_sprite(tipo,altura = 1):
+                    # devuelve el sprite de ese tipo ajustado al tamaño actual de celda, o None si no tiene nadota
+        if tipo not in imagenes_originales:
+            return None
+        clave = (tipo, TAM_BLOQUE,altura)
+        if clave not in imagenes_tk:
+            ajustada = imagenes_originales[tipo].resize((TAM_BLOQUE, TAM_BLOQUE*altura), Image.Resampling.LANCZOS)
+            imagenes_tk[clave] = ImageTk.PhotoImage(ajustada)
+        return imagenes_tk[clave]
+
+    def color_celda(tipo):
+                # si el elemento tiene sprite, el fondo es el del aire
+        if tipo in imagenes_originales:
+            return COLORES[aire]
+        return COLORES[tipo]
+
+
+    def dibujar_sprite(f, c):
+        # quita el sprite anterior de la celda y, si el elemento actual tiene sprite, lo dibuja
+        viejo = sprites_en_canvas.pop((f, c), None)
+        if viejo is not None:
+            canvas.delete(viejo)
+        tipo = matriz[f][c]
+        cx = c * TAM_BLOQUE + TAM_BLOQUE // 2
+
+        if tipo in Plantas:
+            # una planta es una columna de celdas iguales apiladas: se dibuja UNA sola imagen alta,
+            # apoyada en la celda de más abajo (base) y que ocupa todo el tramo hasta la cima
+            base = f
+            while base + 1 < FILAS and matriz[base + 1][c] == tipo:
+                base += 1
+            cima = f
+            while cima - 1 >= 0 and matriz[cima - 1][c] == tipo:
+                cima -= 1
+            for ff in range(cima, base + 1):            # borra las imágenes sueltas de ese tramo
+                suelta = sprites_en_canvas.pop((ff, c), None)
+                if suelta is not None:
+                    canvas.delete(suelta)
+            img = imagen_sprite(tipo, base - cima + 1)
+            if img is not None:
+                sprites_en_canvas[(base, c)] = canvas.create_image(cx, (base + 1) * TAM_BLOQUE, image=img, anchor='s')
+            return
+
+        img = imagen_sprite(tipo)
+        if img is not None:
+            cy = f * TAM_BLOQUE + TAM_BLOQUE // 2
+            sprites_en_canvas[(f, c)] = canvas.create_image(cx, cy, image=img)
+
     def dibujar_cuadricula():
         # dibuja toda la cuadrícula según el N actual (también se usa al cambiar N)
-        canvas.delete('all')
+        canvas.delete('all')    #borra todo
         celdas.clear()
+        sprites_en_canvas.clear()
         borde = '#333355'
         if TAM_BLOQUE < 10:
             borde = ''              # con celdas muy chicas se quita el borde para que se vean los colores
         for f in range(FILAS):
             for c in range(COLS):
-                x1 = c * TAM_BLOQUE;  y1 = f * TAM_BLOQUE
-                x2 = x1 + TAM_BLOQUE; y2 = y1 + TAM_BLOQUE
-                rect = canvas.create_rectangle(x1, y1, x2, y2, fill=COLORES[matriz[f][c]], outline=borde)
+                x1 = c * TAM_BLOQUE
+                y1 = f * TAM_BLOQUE
+                x2 = x1 + TAM_BLOQUE
+                y2 = y1 + TAM_BLOQUE
+                rect = canvas.create_rectangle(x1, y1, x2, y2, fill=color_celda(matriz[f][c]), outline=borde)
                 celdas[(f, c)] = rect
+                
+        for f in range(FILAS):
+            for c in range(COLS):
+                dibujar_sprite(f, c)
 
     dibujar_cuadricula()
-      
+    
 
     
     def actualizar_celda(f, c):
-        canvas.itemconfig(celdas[(f, c)], fill=COLORES[matriz[f][c]])
-    
-    
-     # ── herramientas de edición ──
+        canvas.itemconfig(celdas[(f, c)], fill=color_celda(matriz[f][c]))
+        dibujar_sprite(f, c)
+
+        for ff in (f - 1, f + 1):
+            if 0 <= ff < FILAS and matriz[ff][c] in Plantas:
+                dibujar_sprite(ff, c)
+
+
     herramienta = ['pincel']        # herramienta activa: 'pincel', 'borrador' o 'area'
     botones_herramienta = {}
     pincel_var = tk.IntVar(value=1) # tamaño del pincel: lado del cuadrado, en celdas
@@ -368,7 +459,7 @@ def mapa():
             command=cargar_mapa).pack(side='left', padx=4)
 
 
-    # PANEL DE HERRAMIENTAS DE EDICIÓN
+    
     
     # ── cambiar N con la barra  ──
     espera_n = [None]       # temporizador: evita redibujar en cada valor que pasa la barra mientras se arrastra
