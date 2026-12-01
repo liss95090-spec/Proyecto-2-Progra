@@ -83,7 +83,8 @@ Sprites = {
     animal: 'Sprite-animal.png',
     planta_etapa1: 'Sprite-planta_00.png',
     planta_etapa2: 'Sprite-planta_01.png',
-    planta_etapa3: 'Sprite-planta_10.png'
+    planta_etapa3: 'Sprite-planta_10.png',
+    fuego: 'Sprite-fuego.png'
 
 }
 
